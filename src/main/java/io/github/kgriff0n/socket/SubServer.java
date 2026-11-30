@@ -114,17 +114,16 @@ public class SubServer extends Thread {
                     clientSocket = null;
                     out = null;
                     in = null;
+                    SERVER.halt(false); // onReceive is always executed on server thread
+                    IS_RUNNING = false;
 
                 } catch (ClassNotFoundException e) {
                     ServersLink.LOGGER.error("Receive invalid data");
                 }
             } catch (Exception e) {
                 ServersLink.LOGGER.error("Unexpected error in SubServer loop, waiting 60 seconds", e);
-                try {
-                    Thread.sleep(60000);
-                } catch (InterruptedException ex) {
-                    break;
-                }
+                SERVER.halt(false);
+                IS_RUNNING = false;
             }
         }
     }

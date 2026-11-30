@@ -48,34 +48,37 @@ public class FakePlayerApi {
     }
 
     public static boolean isFake(MinecraftServer server, UUID uuid) {
-        if (!IS_LOADED || uuid == null) return false;
-        try {
-            Class<?> apiClass = Class.forName("de.gamesluk.fakeplayerapi.api.FakePlayerAPI");
-            Method method = apiClass.getMethod("isFake", MinecraftServer.class, UUID.class);
-            return (boolean) method.invoke(null, server, uuid);
-        } catch (NoSuchMethodException ignored) {
-            return false;
-        } catch (Exception e) {
-            e.printStackTrace();
-            return false;
-        }
+        if (uuid == null) return false;
+        ServerPlayer player = server == null ? null : server.getPlayerList().getPlayer(uuid);
+        return isFake(server, player);
     }
 
     public static boolean isFake(MinecraftServer server, ServerPlayer player) {
-        if (!IS_LOADED || player == null) return false;
+        if (player == null) return false;
+        if (isFakeImplementation(player)) {
+            return true;
+        }
+        if (!IS_LOADED) return false;
         try {
             Class<?> apiClass = Class.forName("de.gamesluk.fakeplayerapi.api.FakePlayerAPI");
             Method method = apiClass.getMethod("isFake", ServerPlayer.class);
             return (boolean) method.invoke(null, player);
-        } catch (NoSuchMethodException ignored) {
-            if (isFake(server, player.getUUID())) {
-                return true;
-            }
-            return isFake(server, player.getName().getString());
         } catch (Exception e) {
-            e.printStackTrace();
-            return false;
+            try {
+                Class<?> apiClass = Class.forName("de.gamesluk.fakeplayerapi.api.FakePlayerAPI");
+                Method method = apiClass.getMethod("isFake", MinecraftServer.class, String.class);
+                return (boolean) method.invoke(null, server, player.getName().getString());
+            } catch (Exception ignored) {
+                return false;
+            }
         }
+    }
+
+    private static boolean isFakeImplementation(ServerPlayer player) {
+        for (Class<?> type = player.getClass(); type != null; type = type.getSuperclass()) {
+            if (type.getName().endsWith(".EntityPlayerMPFake")) return true;
+        }
+        return false;
     }
 
     public static boolean isAvailable() {

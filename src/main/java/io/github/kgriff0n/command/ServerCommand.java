@@ -115,7 +115,7 @@ public class ServerCommand {
             player.sendSystemMessage(Component.literal("You can only do this from the Gateway server").withStyle(ChatFormatting.RED));
             return Command.SINGLE_SUCCESS;
         }
-        ServersLinkApi.send(new ServerStopPacket(ServersLinkApi.getServerName(), server));
+        ServersLinkApi.send(new ServerStopPacket(server));
         player.sendSystemMessage(Component.literal("The " + server + " server should restart now").withStyle(ChatFormatting.GREEN));
         return Command.SINGLE_SUCCESS;
     }

@@ -36,6 +36,8 @@ public class PlayerJoin implements ServerPlayConnectionEvents.Join, ServerConfig
 
         ServerPlayer newPlayer = serverPlayNetworkHandler.player;
 
+        if (FakePlayerApi.isFake(ServersLink.SERVER, newPlayer)) return;
+
         /* Check, if the player should get teleported to spawn */
         if (PlaceholderIntegration.getLuckpermsMetaBoolean("spawn-on-join", newPlayer.getUUID())){
             ServerLevel world = minecraftServer.getLevel(minecraftServer.getRespawnData().dimension());

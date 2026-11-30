@@ -158,7 +158,7 @@ public class ServerStopping implements ServerLifecycleEvents.ServerStopping {
             ArrayList<String> serverNames = ServersLinkApi.getServerNames();
             serverNames.remove(gatewayName);
             serverNames.forEach(serverName -> {
-                gateway.sendToAll(new ServerStopPacket(gatewayName, serverName));
+                gateway.sendToAll(new ServerStopPacket(serverName));
             });
 
             waitAndProcessTasks(

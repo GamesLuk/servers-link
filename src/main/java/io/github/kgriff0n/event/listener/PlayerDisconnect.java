@@ -19,17 +19,17 @@ public class PlayerDisconnect implements ServerPlayConnectionEvents.Disconnect {
     @Override
     public void onPlayDisconnect(ServerGamePacketListenerImpl serverPlayNetworkHandler, MinecraftServer minecraftServer) {
         ServerPlayer player = serverPlayNetworkHandler.player;
+        if (FakePlayerApi.isFake(ServersLink.SERVER, player)) return;
         UUID uuid = player.getUUID();
         String name = player.getName().getString();
+        ServersLink.LOGGER.info("{} is a real player disconnecting", name);
         PlayerDisconnectPacket packet = new PlayerDisconnectPacket(uuid, name);
 
         // Remove player from list
         Objects.requireNonNull(ServersLinkApi.getServer(ServersLink.getServerInfo().getName())).removePlayer(uuid);
 
         // Sync Data
-        if (!FakePlayerApi.isFake(ServersLink.SERVER, uuid)) {
-            ServersLinkApi.sendPlayerData(uuid);
-        }
+        ServersLinkApi.sendPlayerData(uuid);
 
         if (ServersLink.isGateway) {
             Gateway gateway = Gateway.getInstance();

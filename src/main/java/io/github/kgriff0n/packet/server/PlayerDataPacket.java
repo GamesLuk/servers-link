@@ -1,16 +1,25 @@
 package io.github.kgriff0n.packet.server;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import io.github.kgriff0n.ServersLink;
+import io.github.kgriff0n.api.FakePlayerApi;
+import io.github.kgriff0n.api.ServersLinkApi;
 import io.github.kgriff0n.mixin.accessor.PlayerManagerAccessor;
 import io.github.kgriff0n.packet.Packet;
 import io.github.kgriff0n.server.Settings;
 import io.github.kgriff0n.util.PlayerData;
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.UUID;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
 
 import static io.github.kgriff0n.ServersLink.SERVER;
@@ -39,73 +48,35 @@ public class PlayerDataPacket implements Packet {
         this.shutdownSyncId = shutdownSyncId;
         this.snapshotServer = snapshotServer;
 
-        this.data = readIfExists(PlayerData.getDataPath(uuid), "data");
+        this.data = readIfExists(PlayerData.getDataPath(uuid));
         this.advancements = readIfExists(
-                PlayerData.getAdvancementsPath(uuid),
-                "advancements"
+                PlayerData.getAdvancementsPath(uuid)
         );
         this.stats = readIfExists(
-                PlayerData.getStatsPath(uuid),
-                "stats"
+                PlayerData.getStatsPath(uuid)
         );
 
-        if (shutdownSyncId != null && data == null) {
+        if (data == null) {
             throw new IOException(
-                    "Player data file is missing after saveAll for " + uuid
+                    "Player data file is missing after saving player " + uuid
             );
         }
     }
 
-    private byte[] readIfExists(Path path, String label) throws IOException {
+    private byte[] readIfExists(Path path) throws IOException {
         if (!Files.exists(path)) {
             return null;
         }
         return Files.readAllBytes(path);
     }
 
-    private void writeIfPresent(Path path, byte[] bytes, String label) {
-        if (bytes == null) {
-            return;
-        }
-        try {
-            Files.createDirectories(path.getParent());
-            Files.write(path, bytes);
-        } catch (IOException e) {
-            ServersLink.LOGGER.error(
-                    "[PlayerDataSync] Failed to write {} for player {} to {}",
-                    label,
-                    uuid,
-                    path,
-                    e
-            );
-        }
-    }
-
     private boolean writeIfPresent(
             Path path,
             byte[] bytes,
-            String label,
-            boolean mirrorMissingFiles
+            String label
     ) {
         if (bytes == null) {
-            if (!mirrorMissingFiles) {
-                return true;
-            }
-
-            try {
-                Files.deleteIfExists(path);
-                return true;
-            } catch (IOException e) {
-                ServersLink.LOGGER.error(
-                        "[PlayerDataSync] Failed to remove absent {} file "
-                                + "for player {} at {}",
-                        label,
-                        uuid,
-                        path,
-                        e
-                );
-                return false;
-            }
+            return true;
         }
 
         Path temp = null;
@@ -166,44 +137,154 @@ public class PlayerDataPacket implements Packet {
         }
     }
 
-    private static int size(byte[] b) {
-        return b == null ? 0 : b.length;
-    }
+    private boolean mergeProgressFile(
+            Path path,
+            byte[] incomingBytes,
+            String label,
+            boolean maximizeNumbers
+    ) {
+        if (incomingBytes == null) {
+            return true;
+        }
 
-    private boolean writeData() {
-        boolean mirrorMissingFiles = shutdownSyncId != null;
+        try {
+            JsonElement incoming = JsonParser.parseString(
+                    new String(incomingBytes, StandardCharsets.UTF_8)
+            );
+            if (!incoming.isJsonObject()) {
+                throw new IOException(label + " snapshot is not a JSON object");
+            }
 
-        if (mirrorMissingFiles && data == null) {
+            JsonObject current = new JsonObject();
+            if (Files.exists(path)) {
+                JsonElement existing = JsonParser.parseString(
+                        Files.readString(path, StandardCharsets.UTF_8)
+                );
+                if (!existing.isJsonObject()) {
+                    throw new IOException(label + " file on disk is not a JSON object");
+                }
+                current = existing.getAsJsonObject();
+            }
+
+            JsonElement merged = mergeJson(
+                    current,
+                    incoming,
+                    maximizeNumbers,
+                    false,
+                    false
+            );
+            return writeIfPresent(
+                    path,
+                    merged.toString().getBytes(StandardCharsets.UTF_8),
+                    label
+            );
+        } catch (IOException | RuntimeException e) {
             ServersLink.LOGGER.error(
-                    "[ShutdownSync] Refusing incomplete player snapshot "
-                            + "for {} from {}: primary NBT is absent",
+                    "[PlayerDataSync] Refusing invalid {} snapshot for player {}",
+                    label,
                     uuid,
-                    snapshotServer
+                    e
             );
             return false;
         }
+    }
 
+    private static JsonElement mergeJson(
+            JsonElement current,
+            JsonElement incoming,
+            boolean maximizeNumbers,
+            boolean dataVersion,
+            boolean resettableStat
+    ) {
+        if (current.isJsonObject() && incoming.isJsonObject()) {
+            JsonObject merged = current.getAsJsonObject().deepCopy();
+            for (var entry : incoming.getAsJsonObject().entrySet()) {
+                String key = entry.getKey();
+                JsonElement value = entry.getValue();
+                if (!merged.has(key) || merged.get(key).isJsonNull()) {
+                    merged.add(key, value.deepCopy());
+                } else {
+                    merged.add(
+                            key,
+                            mergeJson(
+                                    merged.get(key),
+                                    value,
+                                    maximizeNumbers,
+                                    dataVersion || key.equals("DataVersion"),
+                                    resettableStat
+                                            || key.equals("minecraft:time_since_death")
+                                            || key.equals("minecraft:time_since_rest")
+                                            || key.equals("minecraft:time_since_slept")
+                            )
+                    );
+                }
+            }
+            return merged;
+        }
+
+        if (current.isJsonArray() && incoming.isJsonArray()) {
+            JsonArray merged = current.getAsJsonArray().deepCopy();
+            for (JsonElement value : incoming.getAsJsonArray()) {
+                if (!merged.contains(value)) {
+                    merged.add(value.deepCopy());
+                }
+            }
+            return merged;
+        }
+
+        if (current.isJsonPrimitive() && incoming.isJsonPrimitive()) {
+            if (resettableStat
+                    && current.getAsJsonPrimitive().isNumber()
+                    && incoming.getAsJsonPrimitive().isNumber()) {
+                return incoming.deepCopy();
+            }
+
+            if (current.getAsJsonPrimitive().isNumber()
+                    && incoming.getAsJsonPrimitive().isNumber()
+                    && (maximizeNumbers || dataVersion)
+                    && !resettableStat) {
+                BigDecimal oldValue = current.getAsBigDecimal();
+                BigDecimal newValue = incoming.getAsBigDecimal();
+                return (newValue.compareTo(oldValue) > 0 ? incoming : current).deepCopy();
+            }
+
+            if (current.getAsJsonPrimitive().isBoolean()
+                    && incoming.getAsJsonPrimitive().isBoolean()) {
+                return new com.google.gson.JsonPrimitive(
+                        current.getAsBoolean() || incoming.getAsBoolean()
+                );
+            }
+
+            if (current.getAsJsonPrimitive().isString()
+                    && current.getAsString().isEmpty()) {
+                return incoming.deepCopy();
+            }
+        }
+
+        return current.deepCopy();
+    }
+
+    private boolean writeData() {
         boolean success = true;
 
         success &= writeIfPresent(
                 PlayerData.getDataPath(uuid),
                 data,
-                "data",
-                mirrorMissingFiles
+                "data"
         );
 
-        success &= writeIfPresent(
+        success &= mergeProgressFile(
                 PlayerData.getAdvancementsPath(uuid),
                 advancements,
                 "advancements",
-                mirrorMissingFiles
+                false
         );
 
-        success &= writeIfPresent(
+        success &= mergeProgressFile(
                 PlayerData.getStatsPath(uuid),
                 stats,
                 "stats",
-                mirrorMissingFiles
+                true
         );
 
         return success;
@@ -216,7 +297,25 @@ public class PlayerDataPacket implements Packet {
 
     @Override
     public void onReceive() {
-        boolean success = writeData();
+        if (!SERVER.isSameThread()) {
+            SERVER.execute(this::onReceive);
+            return;
+        }
+
+        ServerPlayer currentPlayer = SERVER.getPlayerList().getPlayer(uuid);
+        boolean success;
+
+        if (currentPlayer != null && !FakePlayerApi.isFake(SERVER, currentPlayer)) {
+            ServersLink.LOGGER.warn(
+                    "[PlayerDataSync] Refusing disk snapshot for active real player {} "
+                            + "on server {}",
+                    uuid,
+                    ServersLinkApi.getServerName()
+            );
+            success = false;
+        } else {
+            success = writeData();
+        }
 
         if (success) {
             PlayerList playerManager = SERVER.getPlayerList();

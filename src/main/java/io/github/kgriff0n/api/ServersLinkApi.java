@@ -8,6 +8,7 @@ import io.github.kgriff0n.packet.info.ServersInfoPacket;
 import io.github.kgriff0n.packet.play.PlayerDisconnectPacket;
 import io.github.kgriff0n.packet.play.PlayerTransferRequestPacket;
 import io.github.kgriff0n.packet.server.PlayerDataPacket;
+import io.github.kgriff0n.mixin.accessor.PlayerManagerAccessor;
 import io.github.kgriff0n.socket.Gateway;
 import io.github.kgriff0n.socket.G2SConnection;
 import io.github.kgriff0n.socket.SubServer;
@@ -342,10 +343,50 @@ public class ServersLinkApi {
     }
 
     public static void sendPlayerData(UUID uuid) {
-        if (FakePlayerApi.isFake(ServersLink.SERVER, ServersLink.SERVER.getPlayerList().getPlayer(uuid))) return;
+        sendPlayerData(uuid, null);
+    }
+
+    public static void sendPlayerData(ServerPlayer player) {
+        if (player != null) {
+            sendPlayerData(player.getUUID(), player);
+        }
+    }
+
+    private static void sendPlayerData(UUID uuid, ServerPlayer expectedPlayer) {
+        if (!SERVER.isSameThread()) {
+            SERVER.execute(() -> sendPlayerData(uuid, expectedPlayer));
+            return;
+        }
+
+        ServerPlayer currentPlayer = SERVER.getPlayerList().getPlayer(uuid);
+        if (expectedPlayer == null) {
+            if (FakePlayerApi.isFake(SERVER, currentPlayer)) return;
+        } else {
+            if (FakePlayerApi.isFake(SERVER, expectedPlayer)) return;
+            if (currentPlayer != null
+                    && currentPlayer != expectedPlayer
+                    && !FakePlayerApi.isFake(SERVER, currentPlayer)) {
+                ServersLink.LOGGER.info(
+                        "[PlayerDataSync] Skipping stale disconnect snapshot for {}: "
+                                + "a different real player is already online",
+                        uuid
+                );
+                return;
+            }
+        }
+
         try {
-            /* Make sure the files on disk contain the latest state */
-            ServersLink.SERVER.getPlayerList().saveAll();
+            ServerPlayer playerToSave = expectedPlayer != null
+                    && (currentPlayer == null || currentPlayer == expectedPlayer)
+                    ? expectedPlayer
+                    : currentPlayer != null && !FakePlayerApi.isFake(SERVER, currentPlayer)
+                    ? currentPlayer
+                    : null;
+
+            if (playerToSave != null) {
+                ((PlayerManagerAccessor) SERVER.getPlayerList())
+                        .serversLink$savePlayer(playerToSave);
+            }
 
             PlayerDataPacket dataPacket = new PlayerDataPacket(uuid);
             if (ServersLink.isGateway) {
@@ -353,9 +394,17 @@ public class ServersLinkApi {
             } else {
                 SubServer.getInstance().send(dataPacket);
             }
-            ServersLink.LOGGER.info("[DEBUG] TransferResponse - PlayerDataPacket sent for {}", uuid);
-        } catch (IOException e) {
-            ServersLink.LOGGER.error("[DEBUG] TransferResponse - could not create PlayerDataPacket for {}", uuid, e);
+            ServersLink.LOGGER.info(
+                    "[PlayerDataSync] Queued current-thread snapshot for {} (playerOnline={})",
+                    uuid,
+                    currentPlayer != null
+            );
+        } catch (IOException | RuntimeException e) {
+            ServersLink.LOGGER.error(
+                    "[PlayerDataSync] Could not save or create snapshot for {}",
+                    uuid,
+                    e
+            );
         }
     }
 

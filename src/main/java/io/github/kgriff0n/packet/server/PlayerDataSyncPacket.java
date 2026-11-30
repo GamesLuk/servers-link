@@ -3,6 +3,7 @@ package io.github.kgriff0n.packet.server;
 import io.github.kgriff0n.ServersLink;
 import io.github.kgriff0n.api.FakePlayerApi;
 import io.github.kgriff0n.api.ServersLinkApi;
+import io.github.kgriff0n.mixin.accessor.PlayerManagerAccessor;
 import io.github.kgriff0n.packet.Packet;
 import io.github.kgriff0n.socket.SubServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -23,6 +24,11 @@ public class PlayerDataSyncPacket implements Packet {
 
     @Override
     public void onReceive() {
+        if (!SERVER.isSameThread()) {
+            SERVER.execute(this::onReceive);
+            return;
+        }
+
         String serverName = ServersLinkApi.getServerName();
         SubServer connection = SubServer.getInstance();
 
@@ -44,31 +50,6 @@ public class PlayerDataSyncPacket implements Packet {
             }
         }
 
-        try {
-            // Persist current in-memory player state first.
-            SERVER.getPlayerList().saveAll();
-        } catch (RuntimeException e) {
-            List<UUID> failed = players.stream()
-                    .map(ServerPlayer::getUUID)
-                    .toList();
-
-            ServersLink.LOGGER.error(
-                    "[ShutdownSync] saveAll failed on {} (syncId={})",
-                    serverName,
-                    syncId,
-                    e
-            );
-
-            connection.send(new PlayerDataSyncCompletePacket(
-                    syncId,
-                    serverName,
-                    List.of(),
-                    failed,
-                    true
-            ));
-            return;
-        }
-
         List<UUID> snapshotPlayers = new ArrayList<>();
         List<UUID> failedPlayers = new ArrayList<>();
 
@@ -76,6 +57,9 @@ public class PlayerDataSyncPacket implements Packet {
             UUID uuid = player.getUUID();
 
             try {
+                ((PlayerManagerAccessor) SERVER.getPlayerList())
+                        .serversLink$savePlayer(player);
+
                 PlayerDataPacket snapshot =
                         new PlayerDataPacket(uuid, syncId, serverName);
 

@@ -41,7 +41,7 @@ public class PlayerTransferResponsePacket extends PacketHeader implements Packet
         ServerPlayer player = ServersLink.SERVER.getPlayerList().getPlayer(uuid);
         if (server != null && player != null) {
             /* 1. Write the current player state to disk and send it to the target server */
-            ServersLinkApi.sendPlayerData(uuid);
+            ServersLinkApi.sendPlayerData(player);
 
             /* 2. Transfer the client slightly delayed so the data arrives first */
             final String targetIp = server.getIp();

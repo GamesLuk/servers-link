@@ -29,7 +29,7 @@ public class PlayerDisconnect implements ServerPlayConnectionEvents.Disconnect {
         Objects.requireNonNull(ServersLinkApi.getServer(ServersLink.getServerInfo().getName())).removePlayer(uuid);
 
         // Sync Data
-        ServersLinkApi.sendPlayerData(uuid);
+        ServersLinkApi.sendPlayerData(player);
 
         if (ServersLink.isGateway) {
             Gateway gateway = Gateway.getInstance();
